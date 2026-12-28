@@ -37,6 +37,7 @@ git-branch-checkout = Check Out
 git-branch-checkout-new-worktree = Check Out in New Worktree
 git-branch-new-from = New Branch from This Branch…
 git-branch-merge-into-current = Merge into Current Branch
+git-branch-merge-into = Merge into Branch…
 git-branch-rebase-current-onto = Rebase Current Branch onto This Branch
 git-branch-delete = Delete Branch
 git-branch-delete-confirm = Delete branch “{ $name }”?
@@ -122,6 +123,8 @@ git-op-abort-revert = aborting the revert
 git-op-skip = skipping the commit
 git-op-checkout = checking out “{ $name }”
 git-op-merge = merging “{ $name }”
+git-op-merge-into = merging “{ $source }” into “{ $target }”
+git-merge-conflicted = Merging “{ $source }” into “{ $target }” stopped with conflicts. Resolve them, then commit to finish the merge.
 git-op-rebase-onto = rebasing onto “{ $name }”
 git-op-delete-branch = deleting branch “{ $name }”
 git-op-delete-remote-branch = deleting remote branch “{ $name }”
@@ -690,7 +693,16 @@ git-operation-abort = Abort
 git-commit-message-placeholder = Commit message ({ $key } to commit)
 git-commit-message-amend-placeholder = Amended commit message
 git-branch-picker-placeholder = Search or create a branch
-git-merge-branch-picker-placeholder = Merge a branch into “{ $branch }”
+git-merge-form-title = Merge Branch
+git-merge-form-source = Source Branch
+git-merge-form-target = Target Branch
+git-merge-form-source-placeholder = Choose a branch
+git-merge-form-button = Merge
+git-merge-form-merging = Merging…
+git-merge-form-same-branch = Choose two different branches
+git-merge-form-target-required = Choose a target branch
+git-merge-picker-source-placeholder = Search for a branch to merge
+git-merge-picker-target-placeholder = Search for the target branch
 git-branch-picker-new = New Branch
 git-branch-picker-new-worktree = New Worktree
 git-branch-picker-create-row = Create branch “{ $name }”
@@ -1165,3 +1177,27 @@ git-op-mark-resolved-many = { $count ->
     [one] Mark { $count } file as resolved
    *[other] Mark { $count } files as resolved
 }
+
+git-resolve-title = Resolve Conflicts
+git-resolve-files-title = Conflicted Files
+git-resolve-merge-both = Merge Both
+git-resolve-menu = Resolve Conflicts…
+git-resolve-unmarked = Binary or non-text conflict. Accept one side for the whole file.
+git-resolve-state-resolved = Marked as resolved
+git-resolve-write-failed = Couldn’t save “{ $name }”: { $error }
+
+git-resolve-result = Result
+git-resolve-yours = Yours
+git-resolve-theirs = Theirs
+git-resolve-remaining = { $count ->
+    [one] One unresolved block
+   *[other] { $count } unresolved blocks
+    }
+git-resolve-ready = Ready to apply
+git-resolve-pending-block = Choose a side
+git-resolve-edit = Edit in Editor
+git-resolve-cancel = Cancel
+git-resolve-accept-file-yours = Use Yours (File)
+git-resolve-accept-file-theirs = Use Theirs (File)
+git-resolve-apply = Apply
+git-resolve-source-changed = The file changed. Reopen Resolve Conflicts to review the latest version.

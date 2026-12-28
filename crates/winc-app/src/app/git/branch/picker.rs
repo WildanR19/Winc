@@ -49,10 +49,10 @@ pub enum GitAnchor {
     Log,
     /// 新建分支或工作树表单的「基于」字段，或拉取表单的分支输入框。
     FormBase,
+    /// 合并分支表单的来源分支字段。
+    FormSource,
     /// 与分支比较时居于窗口上方中央的分支或标签选择器。
     Compare,
-    /// 选择要合并到当前分支的分支时，位置与比较时相同。
-    Merge,
 }
 
 /// 选择面板里除了各行以外可以点的地方。
@@ -426,11 +426,7 @@ impl App {
         };
         if self.picker_chooses_form_base() {
             let layout = self.dialog_layout();
-            let field = if self.transfer_branch_remote().is_some() {
-                layout.branch
-            } else {
-                layout.base
-            };
+            let field = self.form_picker_field(&layout);
             let top = window.y + 8.0;
             let bottom = window.bottom() - 8.0;
             // 与字段的距离和远程菜单相同，不贴着字段的焦点框。
@@ -452,10 +448,7 @@ impl App {
             self.layout.picker = Rect::new(x, y, w, h);
             return;
         }
-        if matches!(
-            self.overlays.picker.anchor,
-            GitAnchor::Compare | GitAnchor::Merge
-        ) {
+        if self.overlays.picker.anchor == GitAnchor::Compare {
             let y = winc_theme::TOP_BAR_END + 16.0;
             let room = (window.bottom() - 16.0 - y).max(chrome + PICKER_ROW);
             let w = GIT_PICKER_WIDTH.1.min(most);
@@ -534,13 +527,9 @@ impl App {
                     toward(item.x + item.w / 2.0, rect.bottom())
                 })
             }
-            GitAnchor::FormBase => {
+            GitAnchor::FormBase | GitAnchor::FormSource => {
                 let layout = self.dialog_layout();
-                let field = if self.transfer_branch_remote().is_some() {
-                    layout.branch
-                } else {
-                    layout.base
-                };
+                let field = self.form_picker_field(&layout);
                 let y = if rect.y >= field.y {
                     rect.y
                 } else {
@@ -657,9 +646,21 @@ impl App {
         }
     }
 
-    /// 是否从表单的起点字段或分支输入框展开。
+    /// 是否从表单的起点字段、合并来源字段或分支输入框展开。
     pub(crate) fn picker_chooses_form_base(&self) -> bool {
         self.branch_picker_from(GitAnchor::FormBase)
+            || self.branch_picker_from(GitAnchor::FormSource)
+    }
+
+    /// 表单分支选择器依附的字段：拉取表单的分支输入框、合并表单的来源字段，其他表单的起点字段。
+    fn form_picker_field(&self, layout: &winc_layout::DialogLayout) -> Rect {
+        if self.transfer_branch_remote().is_some()
+            || self.overlays.picker.anchor == GitAnchor::FormSource
+        {
+            layout.branch
+        } else {
+            layout.base
+        }
     }
 
     /// 表单选择器正在选择传输分支时，返回表单当前指定的远程。
@@ -674,9 +675,7 @@ impl App {
 
     /// 是否提供行尾分支和标签菜单。
     pub(crate) fn picker_has_branch_menus(&self) -> bool {
-        !self.picker_compares_branch()
-            && !self.picker_merges_branch()
-            && !self.picker_chooses_form_base()
+        !self.picker_compares_branch() && !self.picker_chooses_form_base()
     }
 
     /// 返回选择面板底栏的高度（逻辑像素）：工作树与日志筛选有底栏。
@@ -777,7 +776,7 @@ impl App {
             self.overlays.picker.compare_file = None;
         }
         self.overlays.picker.anchor = anchor;
-        if anchor == GitAnchor::FormBase {
+        if matches!(anchor, GitAnchor::FormBase | GitAnchor::FormSource) {
             self.overlays.picker.form_branch_folders.clear();
             self.ime.field_preedit.clear();
         }
@@ -795,7 +794,7 @@ impl App {
         self.set_focus(Focus::Picker);
         self.picker_refresh();
         self.relayout();
-        if anchor == GitAnchor::FormBase {
+        if matches!(anchor, GitAnchor::FormBase | GitAnchor::FormSource) {
             self.picker_reveal();
         }
         self.reset_blink();
@@ -853,9 +852,17 @@ impl App {
         self.picker_reveal();
     }
 
-    /// 查找表单起点在分支列表中的下标，未指定起点时查找当前分支。
+    /// 查找表单起点（或合并表单的来源）在分支列表中的下标，未指定起点时查找当前分支。
     fn form_base_index(&self) -> Option<usize> {
-        let base = self.overlays.form_dialog.as_ref()?.base.as_deref();
+        let dialog = self.overlays.form_dialog.as_ref()?;
+        if self.overlays.picker.anchor == GitAnchor::FormSource {
+            let FormKind::Merge(form) = &dialog.kind else {
+                return None;
+            };
+            let source = form.source.as_deref()?;
+            return self.git.branches.iter().position(|b| b.name == source);
+        }
+        let base = dialog.base.as_deref();
         self.git
             .branches
             .iter()
@@ -871,7 +878,8 @@ impl App {
                 .iter()
                 .position(|row| matches!(row, BranchRow::Branch { label, .. } if label == name));
         }
-        let default = dialog.base.is_none();
+        let source = self.overlays.picker.anchor == GitAnchor::FormSource;
+        let default = !source && dialog.base.is_none();
         let index = self.form_base_index();
         rows.iter().position(|row| match row {
             BranchRow::Branch { index: i, .. } => index == Some(*i),
@@ -975,6 +983,9 @@ impl App {
             tags: if form { &[] } else { &self.git.tags },
         };
         if form {
+            if let Some(side) = self.merge_picker_side() {
+                return self.merge_picker_rows(&list, side);
+            }
             let mut rows = branch_rows_for_base(&list, self.form_base_index());
             rows.retain(|r| !matches!(r, BranchRow::Create(_)));
             if !self.git.branches.iter().any(|branch| branch.current) {
@@ -995,9 +1006,6 @@ impl App {
                 }
             }
             return rows;
-        }
-        if self.picker_merges_branch() {
-            return merge::merge_rows(&list);
         }
         let rows = branch_rows(&list);
         if self.picker_compares_branch() {
@@ -1055,18 +1063,27 @@ impl App {
             return;
         }
         if self.picker_chooses_form_base() {
+            let source = self.overlays.picker.anchor == GitAnchor::FormSource;
             let chosen = match &row {
-                Some(BranchRow::CurrentHead(_)) => Some(None),
-                Some(BranchRow::Branch { index, .. }) => self
-                    .git
-                    .branches
-                    .get(*index)
-                    .map(|branch| (!branch.current).then(|| branch.name.clone())),
+                Some(BranchRow::CurrentHead(_)) if !source => Some(None),
+                Some(BranchRow::Branch { index, .. }) => {
+                    self.git.branches.get(*index).map(|branch| {
+                        if source {
+                            Some(branch.name.clone())
+                        } else {
+                            (!branch.current).then(|| branch.name.clone())
+                        }
+                    })
+                }
                 _ => None,
             };
             if let Some(base) = chosen {
                 self.close_picker();
-                self.choose_form_base(base);
+                if source {
+                    self.choose_merge_source(base);
+                } else {
+                    self.choose_form_base(base);
+                }
                 return;
             }
         }
@@ -1102,11 +1119,6 @@ impl App {
             if matches!(row, Some(BranchRow::Create(_))) {
                 return;
             }
-        }
-        if self.picker_merges_branch()
-            && let Some(BranchRow::Branch { index, .. }) = row
-        {
-            return self.merge_picked_branch(index);
         }
         // 行历史始终只选择一个起点，组和目录仍然展开或收起。
         if self.picker_filters_log() {

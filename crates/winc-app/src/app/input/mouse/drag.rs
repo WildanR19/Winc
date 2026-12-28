@@ -120,6 +120,12 @@ impl App {
             self.request_redraw();
             return;
         }
+        if self.overlays.resolve_dialog.is_some() {
+            self.set_hover(Hover::None);
+            self.update_cursor_icon();
+            self.request_redraw();
+            return;
+        }
         if self.overlays.plugin_input.is_some() {
             self.hover_plugin_input(x, y);
             if self.pointer.drag == Drag::Field

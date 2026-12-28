@@ -36,6 +36,8 @@ pub enum BranchOp {
     NewFrom,
     /// 合并到当前分支。
     Merge,
+    /// 合并到选择的目标分支（打开合并对话框，来源预设为这个分支）。
+    MergeInto,
     /// 把当前分支变基到该分支上。
     Rebase,
     /// 重命名（输入新名字），只用于本地分支。
@@ -59,8 +61,8 @@ pub enum BranchOp {
 }
 
 impl BranchOp {
-    /// 操作菜单的各组，顺序就是菜单里的顺序：切换和新建、比较和网页、拉取和推送、合到当前
-    /// 分支、重命名和复制、删除。
+    /// 操作菜单的各组，顺序就是菜单里的顺序：切换和新建、比较和网页、拉取和推送、合并和变基、
+    /// 重命名和复制、删除。
     const GROUPS: [&[BranchOp]; 5] = [
         &[BranchOp::Checkout, BranchOp::NewWorktree, BranchOp::NewFrom],
         &[
@@ -69,7 +71,7 @@ impl BranchOp {
             BranchOp::CopyWebLink,
         ],
         &[BranchOp::Pull, BranchOp::Push],
-        &[BranchOp::Merge, BranchOp::Rebase],
+        &[BranchOp::Merge, BranchOp::MergeInto, BranchOp::Rebase],
         &[
             BranchOp::ToggleFavorite,
             BranchOp::Rename,
@@ -85,6 +87,7 @@ impl BranchOp {
             BranchOp::NewWorktree => t!("git-branch-checkout-new-worktree"),
             BranchOp::NewFrom => t!("git-branch-new-from"),
             BranchOp::Merge => t!("git-branch-merge-into-current"),
+            BranchOp::MergeInto => t!("git-branch-merge-into"),
             BranchOp::Rebase => t!("git-branch-rebase-current-onto"),
             BranchOp::ToggleFavorite => t!("git-branch-favorite"),
             BranchOp::Rename => t!("git-branch-rename"),
@@ -394,10 +397,11 @@ pub(crate) fn branch_ops(
                 BranchOp::OpenInBrowser | BranchOp::CopyWebLink => {
                     web && (branch.remote || branch.upstream.is_some())
                 }
-                // 当前分支不能签出、合并、变基、删除自己。
+                // 当前分支不能签出、合并、变基、删除自己；可以把它合并到其他分支。
                 _ if branch.current => matches!(
                     op,
                     BranchOp::NewFrom
+                        | BranchOp::MergeInto
                         | BranchOp::Pull
                         | BranchOp::Push
                         | BranchOp::ToggleFavorite
@@ -675,6 +679,44 @@ impl App {
         });
     }
 
+    /// 把分支 `source` 合并到分支 `target`；`target` 不是当前分支时先切过去。
+    ///
+    /// 合并停在冲突时算作完成：关闭发起它的对话框，提示到提交视图里解决冲突并提交。
+    pub(in crate::app) fn git_merge_into(&mut self, source: String, target: String) {
+        let what = t!(
+            "git-op-merge-into",
+            source = source.as_str(),
+            target = target.as_str()
+        );
+        let rev = self.git.branch_rev(source.clone());
+        let current = (self.git.branches.iter())
+            .find(|b| b.current && !b.remote)
+            .map(|b| b.name.clone());
+        self.git_operate_then(what, move |git, root| {
+            if current.as_deref() != Some(target.as_str()) {
+                git.operate(root, &["switch", "--end-of-options", target.as_str()])?;
+            }
+            match git.operate(
+                root,
+                &["merge", "--no-edit", "--end-of-options", rev.as_str()],
+            ) {
+                Ok(summary) => Ok((summary, Then::Nothing)),
+                Err(error) => {
+                    if git.has_unmerged(root) {
+                        let warning = t!(
+                            "git-merge-conflicted",
+                            source = source.as_str(),
+                            target = target.as_str()
+                        );
+                        Ok((String::new(), Then::Warn(warning)))
+                    } else {
+                        Err(error)
+                    }
+                }
+            }
+        });
+    }
+
     /// 对分支 `branch` 执行操作菜单中的 `op`。
     pub(in crate::app) fn run_branch_op(&mut self, op: BranchOp, branch: Branch) {
         let name = branch.name.clone();
@@ -706,6 +748,7 @@ impl App {
                 self.open_branch_dialog(Some(name), None);
             }
             BranchOp::Merge => self.git_merge_branch(name),
+            BranchOp::MergeInto => self.open_merge_dialog(Some(name)),
             BranchOp::Rebase => {
                 let what = t!("git-op-rebase-onto", name = name.as_str());
                 let rev = self.git.branch_rev(name);

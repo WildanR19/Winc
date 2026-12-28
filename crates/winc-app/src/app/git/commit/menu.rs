@@ -73,6 +73,17 @@ impl App {
             self.git.status.as_ref().and_then(|s| s.operation),
             busy,
         );
+        // 合并、变基等操作因冲突停下时，紧接在继续、跳过、中止之后列出冲突解决窗口。
+        let has_conflicts = self.git.status.as_ref().is_some_and(|status| {
+            status.operation.is_some() || status.entries.iter().any(|e| e.conflicted())
+        });
+        if has_conflicts {
+            let at = (entries.iter())
+                .position(|entry| *entry == MenuEntry::Item(MenuCommand::GitStash, !busy))
+                .unwrap_or(0);
+            entries.insert(at, MenuEntry::Item(MenuCommand::GitResolveConflicts, true));
+            entries.insert(at + 1, MenuEntry::Separator);
+        }
         // 日志和展开、折叠已有菜单项，刷新只在工具栏收起它时补入。
         if !self
             .commit_parts()
@@ -128,6 +139,7 @@ impl App {
         let branches = vec![
             item(Action::GitSwitchBranch),
             item(Action::GitNewBranch),
+            item(Action::GitMergeBranch),
             item(Action::GitGoToRevision),
         ];
         let mut worktrees = vec![item(Action::GitNewWorktree)];
@@ -360,6 +372,7 @@ impl App {
                 }
             }
             // 中止和跳过都会丢弃内容：从菜单里选也先确认，与说明条上的「中止」按钮相同。
+            MenuCommand::GitResolveConflicts => self.open_resolve_dialog_from_status(),
             MenuCommand::GitAbort => self.confirm_abort(),
             MenuCommand::GitSkip => self.confirm_skip(),
             MenuCommand::CommitRun => self.git_commit(),

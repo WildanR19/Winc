@@ -1,4 +1,4 @@
-//! Git 更改列表的跨平台显示模式测试，不依赖外部 Git 进程。
+//! Git 界面的跨平台测试。
 
 use super::*;
 use winc_editor::git::{Change, Entry, Status};
@@ -54,4 +54,123 @@ fn staging_groups_partition_index_and_worktree_changes() {
     assert_eq!(app.git.status.as_ref(), Some(&status));
 
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn resolve_dialog_previews_cancels_and_applies_to_git() {
+    use crate::app::git::resolve::ResolveLayout;
+    use std::process::Command;
+    use winc_editor::git::merge::Pick;
+    use winit::keyboard::{Key, NamedKey};
+
+    if Command::new("git").arg("--version").output().is_err() {
+        assert!(std::env::var_os("CI").is_none(), "git is required in CI");
+        return;
+    }
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let run = |args: &[&str]| {
+        let output = git(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let path = dir.join("conflict.txt");
+    let body = |line: &str| format!("head\n{line}\ntail\n");
+    run(&["init", "-q", "-b", "main"]);
+    std::fs::write(&path, body("base")).unwrap();
+    run(&["add", "conflict.txt"]);
+    run(&["commit", "-qm", "base"]);
+    run(&["switch", "-qc", "other"]);
+    std::fs::write(&path, body("theirs")).unwrap();
+    run(&["commit", "-qam", "other"]);
+    run(&["switch", "-q", "main"]);
+    std::fs::write(&path, body("ours")).unwrap();
+    run(&["commit", "-qam", "main"]);
+    assert_eq!(git(&["merge", "other"]).status.code(), Some(1));
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut app = app_with(dir, false);
+    // 测试中应用的 shell 环境没有系统 PATH，需要把命令行使用的 git 显式告知应用。
+    if let Some(path) = std::env::var_os("PATH") {
+        let exe = if cfg!(windows) { "git.exe" } else { "git" };
+        if let Some(program) = std::env::split_paths(&path).find_map(|dir| {
+            let candidate = dir.join(exe);
+            winc_backend::fs::is_file(&candidate).then_some(candidate)
+        }) {
+            app.config.git_path = Some(program.to_string_lossy().into_owned());
+        }
+    }
+    app.settings_toggle(Setting::GitModule);
+    paint(&mut app);
+    // 状态由后台线程读取，等冲突解决窗口自动弹出后再继续。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.overlays.resolve_dialog.is_none() {
+        assert!(std::time::Instant::now() < deadline, "等待冲突解决窗口超时");
+        app.poll_git();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let choose_theirs = |app: &mut App| {
+        let dialog = app.overlays.resolve_dialog.as_ref().unwrap();
+        let layout = ResolveLayout::compute(app.layout.window, dialog);
+        let button = layout
+            .pick_button(dialog, 0, Pick::Theirs, app.fonts.line_height)
+            .unwrap();
+        app.press_resolve_dialog(button.x + button.w / 2.0, button.y + button.h / 2.0);
+        let dialog = app.overlays.resolve_dialog.as_ref().unwrap();
+        assert!(dialog.can_apply());
+        assert!(dialog.text().unwrap().rows.iter().any(|row| {
+            row.lines[1]
+                .as_ref()
+                .is_some_and(|line| line.text == "theirs")
+        }));
+    };
+    let unmerged = || {
+        let output = git(&["ls-files", "-u", "--", "conflict.txt"]);
+        assert!(output.status.success());
+        !output.stdout.is_empty()
+    };
+
+    choose_theirs(&mut app);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    assert!(unmerged());
+    app.resolve_dialog_key(&Key::Named(NamedKey::Escape));
+    app.open_resolve_dialog_from_status();
+    assert_eq!(app.overlays.resolve_dialog.as_ref().unwrap().remaining(), 1);
+
+    choose_theirs(&mut app);
+    let changed = format!("{original}// external edit\n");
+    std::fs::write(&path, &changed).unwrap();
+    app.resolve_dialog_key(&Key::Named(NamedKey::Enter));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    assert!(unmerged());
+
+    std::fs::write(&path, &original).unwrap();
+    app.resolve_dialog_key(&Key::Named(NamedKey::Enter));
+    app.poll_branch_ops();
+    assert!(!unmerged());
+    let result = std::fs::read_to_string(&path).unwrap();
+    assert!(result.contains("theirs"));
+    assert!(!result.contains("<<<<<<<"));
+    assert_eq!(
+        app.git.status.as_ref().unwrap().operation,
+        Some(winc_editor::git::Operation::Merge)
+    );
 }

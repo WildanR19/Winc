@@ -272,6 +272,13 @@ impl App {
             }
             return;
         }
+        // 冲突解决窗口同样为模态对话框：在窗格、终端、差异与鼠标快捷键之前拦截全部点击。
+        if self.overlays.resolve_dialog.is_some() {
+            if button == MouseButton::Left {
+                self.press_resolve_dialog(x, y);
+            }
+            return;
+        }
 
         let control_click = cfg!(target_os = "macos")
             && button == MouseButton::Left

@@ -26,6 +26,7 @@ pub(crate) mod rebase;
 mod refresh;
 mod repo_list;
 mod repository;
+pub(crate) mod resolve;
 pub(super) mod rewrite;
 mod stepping;
 mod tree_marks;
@@ -513,6 +514,8 @@ pub(crate) struct GitState {
     pub branch: branch::BranchState,
     /// 文件内合并冲突的解决状态：识别出的冲突与可点击区域。
     pub merge: merge::MergeState,
+    /// 本次操作中用户关闭过冲突解决窗口的仓库根目录：之后不再自动弹出，冲突清除或重新打开时清除。
+    pub resolve_dismissed: Option<PathBuf>,
     /// 位置选择器是否列出全部仓库和它们的工作树；否则只列当前仓库的工作树。
     pub location_all: bool,
     /// 后台读到的、等着确认的推送：要做的推送、会送出的提交的标题和总数（见
@@ -625,6 +628,7 @@ impl Default for GitState {
             blame: Default::default(),
             branch: Default::default(),
             merge: Default::default(),
+            resolve_dismissed: None,
             location_all: false,
             output_shown: None,
             output_ready: Arc::default(),
@@ -708,6 +712,7 @@ impl GitState {
     fn clear(&mut self) {
         self.cancel_refresh();
         self.conflict_preview = None;
+        self.resolve_dismissed = None;
         self.recheck_due = None;
         self.refs_wanted = false;
         self.others_wanted = false;
@@ -1252,6 +1257,7 @@ impl App {
                 self.sync_index_texts();
                 self.prefill_merge_message();
                 self.prefill_commit_template();
+                self.resolve_sync();
             }
             // 改动全部提交后，提交卡片随之收起。
             self.settle_commit_focus();

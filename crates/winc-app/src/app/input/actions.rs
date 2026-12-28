@@ -763,7 +763,7 @@ impl App {
             }
             GitSwitchBranch => self.switch_branch_from_command(),
             GitNewBranch => self.open_branch_dialog(None, None),
-            GitMergeBranch => self.open_merge_branch_picker(),
+            GitMergeBranch => self.open_merge_dialog(None),
             GitStash => self.open_stash_prompt(),
             GitSync => self.git_sync(),
             GitPullFrom => self.open_pull_dialog(),

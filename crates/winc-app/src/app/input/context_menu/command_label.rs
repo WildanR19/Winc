@@ -219,6 +219,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
             t!("git-conflict-use-incoming")
         }
         MenuCommand::GitMarkResolved => t!("git-merge-mark-resolved"),
+        MenuCommand::GitResolveConflicts => t!("git-resolve-menu"),
         MenuCommand::GitStashFiles => t!("menu-git-stash-files"),
         MenuCommand::CommitChangelistNew => t!("git-changelist-new"),
         MenuCommand::CommitChangelistRename => t!("git-changelist-rename"),

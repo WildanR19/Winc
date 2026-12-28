@@ -1114,6 +1114,7 @@ impl App {
         {
             self.close_form_dialog();
         }
+        self.overlays.resolve_dialog = None;
         self.close_settings();
         self.leave_lsp();
         self.hits.plugin_page.clear();

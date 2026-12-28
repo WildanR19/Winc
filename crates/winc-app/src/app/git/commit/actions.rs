@@ -296,7 +296,7 @@ impl App {
     /// 确认后中止进行中的合并、变基等操作。
     ///
     /// 中止会丢弃已部分解决的冲突，因此须先确认。
-    pub(super) fn confirm_abort(&mut self) {
+    pub(in crate::app) fn confirm_abort(&mut self) {
         let Some(operation) = self.git.status.as_ref().and_then(|s| s.operation) else {
             return;
         };
@@ -987,7 +987,7 @@ impl App {
     }
 
     /// 查找编辑器中已打开的、对应磁盘路径 `path` 的文档；先以文件名快筛，每个路径至多换算一次规范路径。
-    fn open_doc_at(&self, path: &Path) -> Option<&winc_editor::Document> {
+    pub(in crate::app) fn open_doc_at(&self, path: &Path) -> Option<&winc_editor::Document> {
         let mut canonical = None;
         self.editor.documents.iter().find(|doc| {
             doc.path.as_deref().is_some_and(|at| {

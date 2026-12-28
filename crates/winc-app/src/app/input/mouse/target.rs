@@ -259,7 +259,10 @@ impl App {
     pub(in crate::app) fn hover_at(&self, x: f32, y: f32) -> Hover {
         let l = &self.layout;
         // 窗口内的提示框、菜单和项目图标弹窗位于最上层，打开期间下方的部件不产生悬停。
-        if self.modal_open() || self.overlays.project_icon_dialog.is_some() {
+        if self.modal_open()
+            || self.overlays.project_icon_dialog.is_some()
+            || self.overlays.resolve_dialog.is_some()
+        {
             return Hover::None;
         }
         // 颜色选择器浮窗覆盖在编辑区上方，指针位于浮窗内时不触发下方部件悬停。
@@ -521,7 +524,7 @@ impl App {
         }
         let l = &self.layout;
         // 提示框和菜单自身的悬停与点击由调用方先行处理。
-        if self.modal_open() {
+        if self.modal_open() || self.overlays.resolve_dialog.is_some() {
             return Target::Blocked;
         }
         // 窗口最外圈的细边用于改变窗口大小，位于所有部件之上；窗口按钮位于顶栏两端。

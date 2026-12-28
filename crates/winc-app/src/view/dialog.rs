@@ -122,6 +122,11 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let empty = dialog.name.text().trim().is_empty();
     let transfer = matches!(dialog.kind, FormKind::Transfer(_));
     let pull = matches!(&dialog.kind, FormKind::Transfer(f) if f.direction == Direction::Pull);
+    let merge = matches!(dialog.kind, FormKind::Merge(_));
+    let merge_source = match &dialog.kind {
+        FormKind::Merge(form) => form.source.clone(),
+        _ => None,
+    };
     let (title, labels, placeholder) = match &dialog.kind {
         FormKind::Transfer(form) if form.is_multi_push() => {
             return draw_multi_push(app, frame, layout);
@@ -161,6 +166,11 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
             [t!("common-dialog-name"), t!("common-dialog-base"), ""],
             Cow::Borrowed(t!("common-dialog-branch-placeholder")),
         ),
+        FormKind::Merge(_) => (
+            t!("git-merge-form-title").to_owned(),
+            [t!("git-merge-form-source"), t!("git-merge-form-target"), ""],
+            Cow::Borrowed(""),
+        ),
         FormKind::Question(..)
         | FormKind::Remote { .. }
         | FormKind::Tag { .. }
@@ -199,38 +209,65 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 
     draw_labels(app, frame, layout, labels);
 
-    draw_field(
-        app,
-        frame,
-        layout.branch,
-        DialogPart::Branch,
-        layout.choose,
-        &plan,
-        &placeholder,
-    );
-    if let Some(choose) = layout.choose {
-        if hover == Some(DialogPart::Change) {
-            frame.rounded(choose, RADIUS_ROW - 2.0, p.hover);
-        }
-        icons::up_down(frame, center(choose), p.text_dim, card);
-    }
-
-    // 基于：能选时右端一对上下小箭头，悬停铺浅色；签出已有的分支时没有起点可选，字是淡的。
-    let base = layout.base;
-    field_box(app, frame, base, p.editor_bg, false, false);
-    let area = base.inset(DIALOG_FIELD_INSET, 0.0);
-    let color = if plan.base_enabled {
-        if hover == Some(DialogPart::Base) {
-            frame.rounded(base, RADIUS_ROW, p.hover);
-        }
-        let arrows = (area.right() - 3.0, base.y + base.h / 2.0);
-        icons::up_down(frame, arrows, p.text_dim, card);
-        p.text
+    if merge {
+        draw_selector_field(
+            app,
+            frame,
+            layout.branch,
+            DialogPart::Branch,
+            merge_source.as_deref().unwrap_or(""),
+            Some(t!("git-merge-form-source-placeholder")),
+            true,
+            &plan,
+            hover,
+            card,
+        );
+        draw_selector_field(
+            app,
+            frame,
+            layout.base,
+            DialogPart::Base,
+            &plan.base,
+            None,
+            plan.base_enabled,
+            &plan,
+            hover,
+            card,
+        );
     } else {
-        p.text_dim
-    };
-    let text = truncate_end(frame, &plan.base, app.fonts.ui, (area.w - 20.0).max(0.0));
-    ui_text(frame, app, area.x, base, &text, color, card);
+        draw_field(
+            app,
+            frame,
+            layout.branch,
+            DialogPart::Branch,
+            layout.choose,
+            &plan,
+            &placeholder,
+        );
+        if let Some(choose) = layout.choose {
+            if hover == Some(DialogPart::Change) {
+                frame.rounded(choose, RADIUS_ROW - 2.0, p.hover);
+            }
+            icons::up_down(frame, center(choose), p.text_dim, card);
+        }
+
+        // 基于：能选时右端一对上下小箭头，悬停铺浅色；签出已有的分支时没有起点可选，字是淡的。
+        let base = layout.base;
+        field_box(app, frame, base, p.editor_bg, false, false);
+        let area = base.inset(DIALOG_FIELD_INSET, 0.0);
+        let color = if plan.base_enabled {
+            if hover == Some(DialogPart::Base) {
+                frame.rounded(base, RADIUS_ROW, p.hover);
+            }
+            let arrows = (area.right() - 3.0, base.y + base.h / 2.0);
+            icons::up_down(frame, arrows, p.text_dim, card);
+            p.text
+        } else {
+            p.text_dim
+        };
+        let text = truncate_end(frame, &plan.base, app.fonts.ui, (area.w - 20.0).max(0.0));
+        ui_text(frame, app, area.x, base, &text, color, card);
+    }
 
     if let Some((rect, change)) = layout.location {
         draw_location(app, frame, layout, rect, change, &plan, empty);
@@ -333,6 +370,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     let (confirm, enabled) = match running {
         true if pull => (t!("git-pull-form-pulling"), false),
         true if transfer => (t!("git-push-form-pushing"), false),
+        true if merge => (t!("git-merge-form-merging"), false),
         true => (t!("common-dialog-creating"), false),
         false => (plan.confirm, plan.enabled),
     };
@@ -341,6 +379,7 @@ fn draw_card(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     // 键盘焦点（经 `Tab` 移入）在名称以外的部件上时，部件外绘制一圈强调色细线；
     // 名称框有焦点时由输入框自行绘制外圈。
     let ring = match focus {
+        DialogPart::Branch if merge => Some(layout.branch),
         DialogPart::Branch | DialogPart::Close => None,
         DialogPart::Base => Some(layout.base),
         DialogPart::Change => layout.change(),
@@ -1296,6 +1335,53 @@ fn draw_error(app: &App, frame: &mut Frame<'_>, layout: &DialogLayout) {
     if dialog.keyboard && dialog.focus == DialogPart::ErrorDetails {
         focus_outline(frame, link, RADIUS_ROW, p.accent, layout.card);
     }
+}
+
+/// 绘制只通过选择器填写的字段（合并表单的来源、目标分支）：右端一对上下小箭头，悬停铺浅色；
+/// 还没选时用淡色写占位文字，原因用错误色小字写在框的右端。
+#[allow(clippy::too_many_arguments)]
+fn draw_selector_field(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    part: DialogPart,
+    text: &str,
+    placeholder: Option<&str>,
+    enabled: bool,
+    plan: &FormPlan,
+    hover: Option<DialogPart>,
+    card: Rect,
+) {
+    let p = &*app.palette;
+    let problem = plan
+        .problem
+        .as_deref()
+        .filter(|_| plan.problem_in == Some(part));
+    field_box(app, frame, rect, p.editor_bg, false, problem.is_some());
+    let mut area = rect.inset(DIALOG_FIELD_INSET, 0.0);
+    if let Some(problem) = problem {
+        let size = app.fonts.ui_small;
+        let text = ellipsize(frame, problem, size, (area.w * 0.6).round());
+        let w = frame.measure(Font::ui(size), &text);
+        ui_text_small(frame, app, area.right() - w, rect, &text, p.error, rect);
+        area.w = (area.w - w - 12.0).max(0.0);
+    }
+    let color = if enabled {
+        if hover == Some(part) {
+            frame.rounded(rect, RADIUS_ROW, p.hover);
+        }
+        let arrows = (area.right() - 3.0, rect.y + rect.h / 2.0);
+        icons::up_down(frame, arrows, p.text_dim, card);
+        p.text
+    } else {
+        p.text_dim
+    };
+    let (shown, color) = match (text.is_empty(), placeholder) {
+        (true, Some(placeholder)) => (placeholder, p.text_dim),
+        _ => (text, color),
+    };
+    let shown = truncate_end(frame, shown, app.fonts.ui, (area.w - 20.0).max(0.0));
+    ui_text(frame, app, area.x, rect, &shown, color, card);
 }
 
 /// 绘制 `part` 对应的输入框：有焦点时与设置中正在编辑的输入框相同，编辑区底色、外圈强调色。

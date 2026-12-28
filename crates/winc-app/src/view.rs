@@ -395,6 +395,11 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
         draw_modal(app, frame);
         return;
     }
+    if app.overlays.resolve_dialog.is_some() {
+        git::resolve::draw_resolve_dialog(app, frame);
+        draw_modal(app, frame);
+        return;
+    }
     if app.settings.motion.is_some() {
         settings::draw(app, frame);
     }

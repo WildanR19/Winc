@@ -394,6 +394,7 @@ impl App {
             self.close_form_dialog();
         }
         self.overlays.project_icon_dialog = None;
+        self.overlays.resolve_dialog = None;
         let back = match self.focus {
             focus @ (Focus::Editor
             | Focus::Tree

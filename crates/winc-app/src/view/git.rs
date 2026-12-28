@@ -10,4 +10,5 @@ pub(super) mod log;
 pub(super) mod merge;
 pub(super) mod panel;
 pub(super) mod picker;
+pub(super) mod resolve;
 pub(super) mod track;

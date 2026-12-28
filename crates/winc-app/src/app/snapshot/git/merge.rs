@@ -60,6 +60,9 @@ fn files_with_conflict_markers_are_not_committed() {
     if git_unusable(&app) {
         return;
     }
+    // 打开时合并正停在冲突上，冲突解决窗口自动弹出；这里检查提交视图，先关掉它。
+    assert!(app.overlays.resolve_dialog.is_some());
+    app.close_resolve_dialog();
     app.run_action(Action::ShowCommit);
     paint(&mut app);
     let status = app.git.status.clone().unwrap();
@@ -151,6 +154,7 @@ fn shoot_merge_conflict() {
         }
         let mut app = app_with(&dir.join("src/main.rs"), dark);
         app.settings_toggle(Setting::GitModule);
+        app.close_resolve_dialog();
         app.run_action(Action::NextDifference);
         shoot(&mut app, if dark { "merge-dark" } else { "merge-light" });
         app.run_action(Action::ShowCommit);
@@ -224,6 +228,7 @@ fn three_way_app_with(name: &str, base: &str, side: &str, main: &str) -> Option<
     if git_unusable(&app) {
         return None;
     }
+    app.close_resolve_dialog();
     app.open_path(&file);
     paint(&mut app);
     Some((app, file))

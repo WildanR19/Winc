@@ -97,15 +97,16 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
     let icon = (bar.x + ICON_CENTER, field.y + field.h / 2.0);
     // 使用居中的 12 像素图标，与复选框及底栏键帽共用左边线。
     icons::search(frame, icon, 12.0 / 13.0, p.text_dim, field);
-    let merge = app.picker_merges_branch().then(|| {
-        let branch = app.current_branch_label();
-        t!(
-            "git-merge-branch-picker-placeholder",
-            branch = branch.as_str()
-        )
+    let merge = app.merge_picker_side().map(|side| match side {
+        crate::app::git::form::MergeSide::Source => {
+            t!("git-merge-picker-source-placeholder")
+        }
+        crate::app::git::form::MergeSide::Target => {
+            t!("git-merge-picker-target-placeholder")
+        }
     });
-    let placeholder = if let Some(merge) = &merge {
-        merge.as_str()
+    let placeholder = if let Some(merge) = merge {
+        merge
     } else if let Some(list) = &app.overlays.picker.log_choices {
         match list.pill {
             LogPill::Path => t!("git-log-path-placeholder"),

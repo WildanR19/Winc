@@ -378,3 +378,145 @@ fn push_dialog_branch_suggestions_respect_visibility_and_selection() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+/// 在打开的分支选择器里搜索并选中分支 `name`，然后确认。
+fn pick_branch_row(app: &mut App, name: &str) {
+    use crate::app::git::branch::picker::BranchRow;
+
+    app.overlays.picker.input.set_text(name);
+    app.branch_picker_refresh();
+    let rows = app.overlays.picker.branch_rows().unwrap();
+    let selected = rows.iter().position(|row| match row {
+        BranchRow::Branch { index, .. } => app
+            .git
+            .branches
+            .get(*index)
+            .is_some_and(|branch| branch.name == name),
+        _ => false,
+    });
+    app.overlays.picker.selected =
+        selected.unwrap_or_else(|| panic!("分支选择器里没有 {name}：{rows:?}"));
+    app.branch_picker_accept();
+}
+
+/// 「合并分支」对话框：选来源和目标分支，把来源合并到不是当前分支的目标上。
+#[test]
+fn merge_dialog_merges_selected_source_into_selected_target() {
+    use crate::app::git::form::MergeSide;
+
+    let Some((mut app, root)) = picker_repo("git-merge-dialog", false) else {
+        return;
+    };
+    git_in(&root, &["branch", "release"]);
+    git_in(&root, &["switch", "-q", "feature/login"]);
+    std::fs::write(root.join("login.txt"), "login\n").unwrap();
+    git_in(&root, &["add", "login.txt"]);
+    git_in(&root, &["commit", "-q", "-m", "login"]);
+    git_in(&root, &["switch", "-q", "main"]);
+    app.git_refresh();
+
+    app.run_action(Action::GitMergeBranch);
+    paint(&mut app);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert!(matches!(dialog.kind, FormKind::Merge(_)));
+    assert!(!app.form_plan(dialog).enabled, "还没选来源分支");
+    // 打开时直接展开来源分支选择器。
+    assert_eq!(app.merge_picker_side(), Some(MergeSide::Source));
+    pick_branch_row(&mut app, "feature/login");
+
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Merge(form) = &dialog.kind else {
+        panic!("{:?}", dialog.kind);
+    };
+    assert_eq!(form.source.as_deref(), Some("feature/login"));
+    assert_eq!(dialog.base, None, "目标默认是当前分支");
+    assert!(app.form_plan(dialog).enabled);
+
+    // 点击目标字段，打开目标分支选择器，选 release。
+    paint(&mut app);
+    let base = app.dialog_layout().base;
+    app.click_form_dialog(base.x + 4.0, base.y + 4.0);
+    assert_eq!(app.merge_picker_side(), Some(MergeSide::Target));
+    pick_branch_row(&mut app, "release");
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().base.as_deref(),
+        Some("release")
+    );
+
+    paint(&mut app);
+    let confirm = app.dialog_layout().confirm;
+    app.click_form_dialog(confirm.x + 4.0, confirm.y + 4.0);
+    git_wait(&mut app, |app| {
+        app.overlays.form_dialog.is_none() && app.git.branch.running.is_none()
+    });
+    app.git_refresh();
+    let current = (app.git.branches.iter()).find(|b| b.current).unwrap();
+    assert_eq!(current.name, "release");
+    assert!(root.join("login.txt").exists());
+    let merged = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["merge-base", "--is-ancestor", "feature/login", "release"])
+        .status()
+        .unwrap();
+    assert!(merged.success());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 合并停在冲突时关闭对话框、留下合并状态，随后可在冲突界面里解决并完成合并。
+#[test]
+fn merge_dialog_conflict_leaves_merge_for_resolution() {
+    use crate::app::git::merge::MergeTarget;
+    use winc_editor::git::merge::Pick;
+
+    let Some((mut app, root)) = picker_repo("git-merge-dialog-conflict", false) else {
+        return;
+    };
+    let file = root.join("src/main.rs");
+    let base = std::fs::read_to_string(&file).unwrap();
+    git_in(&root, &["switch", "-q", "-c", "side"]);
+    std::fs::write(&file, format!("// side\n{base}")).unwrap();
+    git_in(&root, &["commit", "-q", "-am", "side"]);
+    git_in(&root, &["switch", "-q", "main"]);
+    std::fs::write(&file, format!("// main\n{base}")).unwrap();
+    git_in(&root, &["commit", "-q", "-am", "main"]);
+    app.git_refresh();
+
+    app.run_action(Action::GitMergeBranch);
+    paint(&mut app);
+    pick_branch_row(&mut app, "side");
+    paint(&mut app);
+    let confirm = app.dialog_layout().confirm;
+    app.click_form_dialog(confirm.x + 4.0, confirm.y + 4.0);
+    git_wait(&mut app, |app| {
+        app.overlays.form_dialog.is_none() && app.git.branch.running.is_none()
+    });
+    app.git_refresh();
+    let status = app.git.status.clone().unwrap();
+    assert_eq!(status.operation, Some(winc_editor::git::Operation::Merge));
+    assert_eq!(status.unresolved.len(), 1);
+    assert!(!app.notices.is_empty(), "提示合并停在冲突");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("<<<<<<<"), "{text}");
+    // 合并因冲突停下时，冲突解决窗口自动打开并列出冲突文件；先关掉它，改在编辑器的冲突界面里解决。
+    assert!(
+        app.overlays.resolve_dialog.is_some(),
+        "冲突解决窗口自动打开"
+    );
+    app.close_resolve_dialog();
+    assert!(app.overlays.resolve_dialog.is_none());
+
+    // 在编辑器的冲突界面采用对方版本并完成合并。
+    app.open_path(&file);
+    app.run_action(Action::ShowCommit);
+    paint(&mut app);
+    app.press_merge(MergeTarget::Pick(0, Pick::Theirs));
+    app.git_commit();
+    app.git_refresh();
+    let status = app.git.status.clone().unwrap();
+    assert_eq!(status.operation, None);
+    assert!(status.unresolved.is_empty());
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("// side\n"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}

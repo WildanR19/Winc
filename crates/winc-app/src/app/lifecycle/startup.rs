@@ -209,6 +209,7 @@ impl App {
                 tooltip: Default::default(),
                 color_picker: None,
                 project_icon_dialog: None,
+                resolve_dialog: None,
                 swatch_hits: Default::default(),
             },
             text_content_w: 0.0,

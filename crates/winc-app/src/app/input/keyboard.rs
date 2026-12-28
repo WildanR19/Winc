@@ -103,6 +103,10 @@ impl App {
             self.project_icon_dialog_key(&event.logical_key);
             return;
         }
+        if self.overlays.resolve_dialog.is_some() {
+            self.resolve_dialog_key(&event.logical_key);
+            return;
+        }
         if self.overlays.color_picker.is_some() {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {

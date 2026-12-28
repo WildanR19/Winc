@@ -675,6 +675,8 @@ pub enum MenuCommand {
     GitResolveConflict(winc_editor::git::ConflictSide),
     /// 提交视图里的冲突文件：将冲突标记已清除的文件直接标记为已解决（`git add`）。
     GitMarkResolved,
+    /// 提交视图：打开冲突解决窗口，列出全部冲突文件并排比较、逐段解决。
+    GitResolveConflicts,
     /// 提交视图：储藏选中的文件（先输入说明）。
     GitStashFiles,
     /// 提交视图、文件树：把未跟踪的文件或目录按给定的范围加入 `.gitignore` 或

@@ -144,6 +144,7 @@ impl App {
     fn ime_blocked(&self) -> bool {
         self.overlays.alert.is_some()
             || self.overlays.project_icon_dialog.is_some()
+            || self.overlays.resolve_dialog.is_some()
             || self.tab_switch.list.is_some()
             || (self.focus == Focus::Dialog && !self.dialog_text_focused())
     }

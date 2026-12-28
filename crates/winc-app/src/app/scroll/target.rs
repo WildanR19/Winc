@@ -120,6 +120,9 @@ impl App {
         if self.overlays.project_icon_dialog.is_some() {
             return ScrollTarget::Blocked;
         }
+        if self.overlays.resolve_dialog.is_some() {
+            return ScrollTarget::Dialog;
+        }
         if self.popup().is_some() {
             return ScrollTarget::Popup;
         }
@@ -318,7 +321,9 @@ impl App {
                 self.pointer.mouse = mouse;
             }
             ScrollTarget::Dialog => {
-                if self.overlays.alert.is_some() {
+                if self.overlays.resolve_dialog.is_some() {
+                    self.resolve_dialog_wheel(x, y, dy, sx, sy);
+                } else if self.overlays.alert.is_some() {
                     self.alert_wheel(dy);
                 } else if self.overlays.plugin_input.is_some() {
                     self.wheel_plugin_input(dy);

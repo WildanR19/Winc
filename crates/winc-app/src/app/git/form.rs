@@ -7,6 +7,9 @@
 //! 跟踪远程的，或者已经在别的工作树里签出着（主按钮换成「打开」）；不能做的原因写在框里。
 
 pub(crate) mod branches;
+mod merge;
+
+pub(crate) use merge::{MergeForm, MergeSide};
 
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
@@ -67,6 +70,8 @@ pub(crate) enum FormKind {
     ForwardPort(winc_backend::Target),
     /// 推送或拉取：远程、分支、会送出或带来的提交；推送可一并推送标签，拉取可选变基。
     Transfer(Box<TransferForm>),
+    /// 合并分支：来源分支，目标分支存在对话框的 `base` 里（`None` 是当前分支）。
+    Merge(MergeForm),
 }
 
 impl FormKind {
@@ -82,6 +87,7 @@ impl FormKind {
                 | Self::CompareRevision { .. }
                 | Self::Rebase(..)
                 | Self::Transfer(..)
+                | Self::Merge(..)
         )
     }
 }
@@ -181,7 +187,8 @@ impl FormKind {
             | FormKind::PluginGit(_)
             | FormKind::NewPlugin { .. }
             | FormKind::Transfer(_)
-            | FormKind::Rebase(_) => None,
+            | FormKind::Rebase(_)
+            | FormKind::Merge(_) => None,
         }
     }
 }
@@ -494,10 +501,11 @@ impl App {
     /// 表单对话框的键盘焦点是否在输入框上。
     pub(in crate::app) fn dialog_text_focused(&self) -> bool {
         self.overlays.form_dialog.as_ref().is_some_and(|d| {
-            matches!(
-                d.focus,
-                DialogPart::Branch | DialogPart::Second | DialogPart::Third
-            )
+            !matches!(d.kind, FormKind::Merge(_))
+                && matches!(
+                    d.focus,
+                    DialogPart::Branch | DialogPart::Second | DialogPart::Third
+                )
         })
     }
 
@@ -574,6 +582,7 @@ impl App {
                 view.inputs.len(),
                 self.question_remembers(),
             ),
+            Some(FormKind::Merge(_)) => DialogLayout::compute(window, false, &[]),
             Some(FormKind::Branch { .. }) => {
                 let options: &[DialogPart] =
                     if dialog.and_then(|d| self.branch_remote_base(d)).is_some() {
@@ -649,6 +658,7 @@ impl App {
             FormKind::Connect => self.connect_plan(dialog),
             FormKind::ForwardPort(_) => self.forward_port_plan(dialog),
             FormKind::Transfer(form) => self.transfer_plan(dialog, form),
+            FormKind::Merge(form) => self.merge_plan(dialog, form),
             FormKind::GoToRevision | FormKind::CompareRevision { .. } => {
                 let revision = dialog.name.text().trim();
                 let problem = invalid_revision(revision);
@@ -1027,6 +1037,11 @@ impl App {
                 let message = dialog.second.text().to_owned();
                 self.git_new_tag(&name, &message, at);
             }
+            FormKind::Merge(form) => {
+                let source = form.source.clone().unwrap_or_default();
+                let target = dialog.base.clone();
+                self.submit_merge(source, target);
+            }
         }
         // 已发起 git 操作时，待其完成后再关闭（[`App::form_operation_done`]），期间按钮显示
         // 「正在创建…」；未发起操作（上一个操作未完成、直接打开已有的工作树）时不等待。
@@ -1287,7 +1302,13 @@ impl App {
             dialog.keyboard = false;
         }
         match self.dialog_part_at(x, y) {
-            Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third)) => {
+            Some(part @ (DialogPart::Branch | DialogPart::Second | DialogPart::Third))
+                if !self
+                    .overlays
+                    .form_dialog
+                    .as_ref()
+                    .is_some_and(|d| matches!(d.kind, FormKind::Merge(_))) =>
+            {
                 if let Some(dialog) = &mut self.overlays.form_dialog {
                     dialog.focus = part;
                 }
@@ -1308,9 +1329,16 @@ impl App {
             .as_ref()
             .map(|dialog| &dialog.kind);
         let connecting = matches!(shown, Some(FormKind::Connect));
+        let merging = matches!(shown, Some(FormKind::Merge(_)));
         match part {
             DialogPart::Close | DialogPart::Cancel => self.close_form_dialog(),
             DialogPart::Confirm => self.submit_form_dialog(),
+            DialogPart::Branch if merging => {
+                if let Some(dialog) = &mut self.overlays.form_dialog {
+                    dialog.focus = DialogPart::Branch;
+                }
+                self.open_branch_picker(crate::app::GitAnchor::FormSource);
+            }
             DialogPart::Branch | DialogPart::Second | DialogPart::Third => {
                 self.submit_form_dialog();
             }
@@ -1320,6 +1348,9 @@ impl App {
                     let base = self.dialog_layout().base;
                     self.open_context_menu(MenuTarget::FormRemote, menu_below(base));
                 } else {
+                    if merging && let Some(dialog) = &mut self.overlays.form_dialog {
+                        dialog.focus = DialogPart::Base;
+                    }
                     self.open_branch_picker(crate::app::GitAnchor::FormBase);
                 }
             }
