@@ -932,25 +932,6 @@ fn action_colours(p: &Palette, role: ButtonRole, enabled: bool, hovered: bool) -
     }
 }
 
-#[cfg(test)]
-mod button_tests {
-    use super::*;
-
-    #[test]
-    fn destructive_confirmation_text_contrasts_with_the_fill() {
-        let mut pale_error = winc_theme::DARK.clone();
-        pale_error.error = Color::hex(0xFFC0C0);
-        for palette in [&pale_error, &winc_theme::LIGHT] {
-            for hovered in [false, true] {
-                let (fill, ink) =
-                    action_colours(palette, ButtonRole::PrimaryDestructive, true, hovered);
-                let background = workspace::panel::over(palette.popup_bg, fill);
-                assert!(winc_theme::contrast(background, ink) >= 4.5);
-            }
-        }
-    }
-}
-
 /// 绘制显示进度的主按钮，文字居中：灰底上从左向右铺强调色，宽度占按钮的 `fraction`（0 到 1）。
 ///
 /// 强调色上的文字用白色，其余部分用正文色，文字跨过进度的边界时两侧各自清晰。进行中的按钮不可按，
@@ -1465,4 +1446,23 @@ fn marked_occurrences<'a>(
             .map(move |(a, b)| (from + a, from + b, color))
             .filter(move |&(a, b, _)| a < end && b > start)
     })
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+
+    #[test]
+    fn destructive_confirmation_text_contrasts_with_the_fill() {
+        let mut pale_error = winc_theme::DARK.clone();
+        pale_error.error = Color::hex(0xFFC0C0);
+        for palette in [&pale_error, &winc_theme::LIGHT] {
+            for hovered in [false, true] {
+                let (fill, ink) =
+                    action_colours(palette, ButtonRole::PrimaryDestructive, true, hovered);
+                let background = workspace::panel::over(palette.popup_bg, fill);
+                assert!(winc_theme::contrast(background, ink) >= 4.5);
+            }
+        }
+    }
 }
