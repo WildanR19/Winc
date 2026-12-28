@@ -52,12 +52,7 @@ impl App {
             return;
         }
         if self.overlays.resolve_dialog.is_some() {
-            let icon = if self.resolve_dialog_hover(x, y) {
-                CursorIcon::Pointer
-            } else {
-                CursorIcon::Default
-            };
-            self.set_cursor_icon(icon);
+            self.set_cursor_icon(self.resolve_dialog_cursor(x, y));
             return;
         }
         if let Some(picker) = &self.overlays.color_picker

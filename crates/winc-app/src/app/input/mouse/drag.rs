@@ -121,6 +121,7 @@ impl App {
             return;
         }
         if self.overlays.resolve_dialog.is_some() {
+            self.drag_resolve_dialog(x, y);
             self.set_hover(Hover::None);
             self.update_cursor_icon();
             self.request_redraw();
@@ -729,6 +730,7 @@ impl App {
                 self.request_redraw();
             }
             // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
+            Drag::ResolveDialog { .. } => self.end_pointer_drag(),
             Drag::None | Drag::SettingsCard { .. } => {}
         }
     }

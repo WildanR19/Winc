@@ -645,6 +645,11 @@ enum Drag {
         from: (f32, f32),
         rect: Rect,
     },
+    ResolveDialog {
+        grab: crate::app::git::resolve::ResolveGrab,
+        from: (f32, f32),
+        rect: Rect,
+    },
     /// 拖选文字。
     ///
     /// `by_word` 表示双击后按词扩展；`origin` 是起点（按词时是起始词的范围）。

@@ -910,12 +910,44 @@ fn action_colours(p: &Palette, role: ButtonRole, enabled: bool, hovered: bool) -
         (_, false, _) => (p.hover, p.text_dim),
         (ButtonRole::Primary, true, false) => (p.accent_fill, p.text_on_accent),
         (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (ButtonRole::PrimaryDestructive, true, false) => (p.error, p.text_on_accent),
-        (ButtonRole::PrimaryDestructive, true, true) => (p.error.alpha(0.85), p.text_on_accent),
+        (ButtonRole::PrimaryDestructive, true, hovered) => {
+            let fill = if hovered {
+                p.error.alpha(0.85)
+            } else {
+                p.error
+            };
+            let bg = workspace::panel::over(p.popup_bg, fill);
+            let white = Color::hex(0xFFFFFF);
+            let ink = if winc_theme::contrast(white, bg) >= 4.5 {
+                white
+            } else {
+                Color::hex(0x000000)
+            };
+            (fill, ink)
+        }
         (ButtonRole::Normal, true, false) => (p.hover, p.text),
         (ButtonRole::Normal, true, true) => (p.selected_inactive, p.text),
         (ButtonRole::Destructive, true, false) => (p.hover, p.error),
         (ButtonRole::Destructive, true, true) => (p.selected_inactive, p.error),
+    }
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+
+    #[test]
+    fn destructive_confirmation_text_contrasts_with_the_fill() {
+        let mut pale_error = winc_theme::DARK.clone();
+        pale_error.error = Color::hex(0xFFC0C0);
+        for palette in [&pale_error, &winc_theme::LIGHT] {
+            for hovered in [false, true] {
+                let (fill, ink) =
+                    action_colours(palette, ButtonRole::PrimaryDestructive, true, hovered);
+                let background = workspace::panel::over(palette.popup_bg, fill);
+                assert!(winc_theme::contrast(background, ink) >= 4.5);
+            }
+        }
     }
 }
 

@@ -10,13 +10,17 @@ use ropey::Rope;
 use winc_editor::git::merge::{self, Conflict, Pick};
 use winc_editor::git::{ConflictSide, Entry, Operation};
 use winc_i18n::t;
+use winit::window::{CursorIcon, ResizeDirection};
 
 use super::changes::replace_lines;
 use crate::app::input::context_menu::MenuCommand;
-use crate::app::{App, Hover, NoticeKind};
+use crate::app::{App, Drag, Hover, NoticeKind, resize_cursor};
 
 /// 窗口标题栏的高度（逻辑像素）。
 const HEADER_H: f32 = 44.0;
+const FRAME_EDGE: f32 = 6.0;
+const MIN_W: f32 = 520.0;
+const MIN_H: f32 = 380.0;
 /// 右侧文件标题行的高度（逻辑像素）。
 const RIGHT_HEADER_H: f32 = 40.0;
 /// 三栏标题行的高度（逻辑像素）。
@@ -181,6 +185,8 @@ pub(crate) struct ResolveDialog {
     pub(crate) files: Vec<ResolveFile>,
     pub(crate) selected: usize,
     pub(crate) conflict: usize,
+    pub(crate) expanded: bool,
+    frame: Option<Rect>,
     pub(crate) scroll: f32,
     pub(crate) scroll_x: [f32; 3],
     pub(crate) list_scroll: f32,
@@ -240,10 +246,67 @@ impl ResolveDialog {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ResolveGrab {
+    Title,
+    Edge(ResizeDirection),
+}
+
+impl ResolveGrab {
+    fn cursor(self, dragging: bool) -> CursorIcon {
+        match self {
+            Self::Title if dragging => CursorIcon::Grabbing,
+            Self::Title => CursorIcon::Grab,
+            Self::Edge(edge) => resize_cursor(edge),
+        }
+    }
+
+    fn adjust(self, rect: Rect, window: Rect, (dx, dy): (f32, f32)) -> Rect {
+        use ResizeDirection::*;
+        let rect = fit_panel(rect, window);
+        let Self::Edge(edge) = self else {
+            return fit_panel(Rect::new(rect.x + dx, rect.y + dy, rect.w, rect.h), window);
+        };
+
+        let (mut left, mut top, mut right, mut bottom) =
+            (rect.x, rect.y, rect.right(), rect.bottom());
+        let min_w = MIN_W.min(window.w);
+        let min_h = MIN_H.min(window.h);
+        match edge {
+            NorthWest | West | SouthWest => {
+                left = (left + dx).clamp(window.x, (right - min_w).max(window.x));
+            }
+            NorthEast | East | SouthEast => {
+                right = (right + dx).clamp((left + min_w).min(window.right()), window.right());
+            }
+            North | South => {}
+        }
+        match edge {
+            NorthWest | North | NorthEast => {
+                top = (top + dy).clamp(window.y, (bottom - min_h).max(window.y));
+            }
+            SouthWest | South | SouthEast => {
+                bottom = (bottom + dy).clamp((top + min_h).min(window.bottom()), window.bottom());
+            }
+            West | East => {}
+        }
+        Rect::new(left, top, right - left, bottom - top)
+    }
+}
+
+fn fit_panel(rect: Rect, window: Rect) -> Rect {
+    let w = rect.w.max(MIN_W).min(window.w);
+    let h = rect.h.max(MIN_H).min(window.h);
+    let x = rect.x.clamp(window.x, (window.right() - w).max(window.x));
+    let y = rect.y.clamp(window.y, (window.bottom() - h).max(window.y));
+    Rect::new(x, y, w, h)
+}
+
 /// 冲突解决窗口中各交互元素的位置。
 pub(crate) struct ResolveLayout {
     pub(crate) panel: Rect,
     pub(crate) close: Rect,
+    pub(crate) expand: Rect,
     /// 左侧文件列表一栏（含标题）。
     pub(crate) sidebar: Rect,
     pub(crate) list_title: Rect,
@@ -274,16 +337,22 @@ pub(crate) struct ResolveLayout {
 impl ResolveLayout {
     /// 按窗口大小和对话框状态计算各区域的位置。
     pub(crate) fn compute(window: Rect, dialog: &ResolveDialog) -> Self {
-        let w = (window.w - 40.0)
-            .clamp(520.0, 1600.0)
-            .min(window.w.max(0.0));
-        let h = (window.h - 56.0).clamp(380.0, 820.0).min(window.h.max(0.0));
-        let x = ((window.w - w) / 2.0).max(0.0).round();
-        let y = ((window.h - h) / 2.0).max(0.0).round();
-        let panel = Rect::new(x, y, w, h);
+        let panel = if dialog.expanded {
+            window
+        } else if let Some(frame) = dialog.frame {
+            fit_panel(frame, window)
+        } else {
+            let w = (window.w - 40.0)
+                .clamp(MIN_W, 1600.0)
+                .min(window.w.max(0.0));
+            let h = (window.h - 56.0).clamp(MIN_H, 820.0).min(window.h.max(0.0));
+            let x = window.x + ((window.w - w) / 2.0).round();
+            let y = window.y + ((window.h - h) / 2.0).round();
+            Rect::new(x, y, w, h)
+        };
 
-        let pad = 16.0;
-        let close = Rect::new(panel.right() - pad - 20.0, panel.y + 12.0, 20.0, 20.0);
+        let close = Rect::new(panel.right() - 42.0, panel.y + 8.0, 28.0, 28.0);
+        let expand = Rect::new(close.x - 32.0, close.y, close.w, close.h);
         let body_y = panel.y + HEADER_H;
         let footer = Rect::new(panel.x, panel.bottom() - FOOTER_H, panel.w, FOOTER_H);
         let body_h = (footer.y - body_y).max(0.0);
@@ -390,6 +459,7 @@ impl ResolveLayout {
         Self {
             panel,
             close,
+            expand,
             sidebar,
             list_title,
             list,
@@ -415,6 +485,20 @@ impl ResolveLayout {
         }
     }
 
+    fn grab_at(&self, dialog: &ResolveDialog, x: f32, y: f32) -> Option<ResolveGrab> {
+        if dialog.expanded {
+            return None;
+        }
+        if let Some(edge) = winc_layout::resize_direction(self.panel, FRAME_EDGE, x, y) {
+            return Some(ResolveGrab::Edge(edge));
+        }
+        (self.panel.contains(x, y)
+            && y < self.panel.y + HEADER_H
+            && !self.close.contains(x, y)
+            && !self.expand.contains(x, y))
+        .then_some(ResolveGrab::Title)
+    }
+
     pub(crate) fn bodies(&self) -> [Rect; 3] {
         [self.left_body, self.middle_body, self.right_body]
     }
@@ -432,8 +516,9 @@ impl ResolveLayout {
         } else {
             self.right_body
         };
-        let top = body.y + range.start as f32 * lh - dialog.scroll;
-        let bottom = body.y + range.end as f32 * lh - dialog.scroll;
+        let scroll = self.scroll_top(dialog, lh);
+        let top = body.y + range.start as f32 * lh - scroll;
+        let bottom = body.y + range.end as f32 * lh - scroll;
         let y = top.max(body.y);
         let x = if pick == Pick::Ours {
             body.right() - 24.0
@@ -454,7 +539,7 @@ impl ResolveLayout {
         if dialog.selected_state() == ResolveFileState::Unmarked {
             return None;
         }
-        let row = ((y - self.left_body.y + dialog.scroll) / lh) as usize;
+        let row = ((y - self.left_body.y + self.scroll_top(dialog, lh)) / lh) as usize;
         let index = dialog.text()?.rows.get(row)?.conflict?;
         self.pick_button(dialog, index, pick, lh)?
             .contains(x, y)
@@ -465,6 +550,10 @@ impl ResolveLayout {
     pub(crate) fn max_scroll(&self, dialog: &ResolveDialog, line_height: f32) -> f32 {
         let lines = dialog.text().map_or(0, |text| text.rows.len());
         (lines as f32 * line_height - self.left_body.h).max(0.0)
+    }
+
+    pub(crate) fn scroll_top(&self, dialog: &ResolveDialog, line_height: f32) -> f32 {
+        dialog.scroll.min(self.max_scroll(dialog, line_height))
     }
 
     /// 左侧文件列表的最大滚动偏移（逻辑像素）。
@@ -510,6 +599,8 @@ impl App {
             files,
             selected: 0,
             conflict: 0,
+            expanded: false,
+            frame: None,
             scroll: 0.0,
             scroll_x: [0.0; 3],
             list_scroll: 0.0,
@@ -552,6 +643,7 @@ impl App {
         if conflicted {
             self.git.resolve_dismissed = Some(dialog.root);
         }
+        self.end_resolve_drag();
         self.set_hover(Hover::None);
         self.request_redraw();
     }
@@ -975,14 +1067,22 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn resolve_dialog_hover(&self, x: f32, y: f32) -> bool {
+    pub(in crate::app) fn resolve_dialog_cursor(&self, x: f32, y: f32) -> CursorIcon {
+        if let Drag::ResolveDialog { grab, .. } = self.pointer.drag {
+            return grab.cursor(true);
+        }
         let Some(dialog) = self.overlays.resolve_dialog.as_ref() else {
-            return false;
+            return CursorIcon::Default;
         };
         let layout = ResolveLayout::compute(self.layout.window, dialog);
-        layout.close.contains(x, y)
+        if let Some(grab) = layout.grab_at(dialog, x, y) {
+            return grab.cursor(false);
+        }
+        let button = layout.close.contains(x, y)
+            || layout.expand.contains(x, y)
             || layout.cancel.contains(x, y)
-            || (layout.list.contains(x, y) && layout.file_rows.iter().any(|row| row.contains(x, y)))
+            || (layout.list.contains(x, y)
+                && layout.file_rows.iter().any(|row| row.contains(x, y)))
             || layout.prev.contains(x, y)
             || layout.next.contains(x, y)
             || layout
@@ -1001,7 +1101,12 @@ impl App {
                         .status
                         .as_ref()
                         .is_some_and(|status| status.operation.is_some())
-                        && layout.abort.contains(x, y))))
+                        && layout.abort.contains(x, y))));
+        if button {
+            CursorIcon::Pointer
+        } else {
+            CursorIcon::Default
+        }
     }
 
     pub(in crate::app) fn press_resolve_dialog(&mut self, x: f32, y: f32) {
@@ -1012,6 +1117,15 @@ impl App {
         let at = |rect: Rect| rect.contains(x, y);
         if at(layout.close) || at(layout.cancel) {
             self.close_resolve_dialog();
+        } else if at(layout.expand) {
+            self.toggle_resolve_size();
+        } else if let Some(grab) = layout.grab_at(dialog, x, y) {
+            self.pointer.drag = Drag::ResolveDialog {
+                grab,
+                from: (x, y),
+                rect: layout.panel,
+            };
+            self.update_cursor_icon();
         } else if at(layout.list)
             && let Some(index) = layout.file_rows.iter().position(|row| at(*row))
         {
@@ -1027,8 +1141,8 @@ impl App {
         } else if at(layout.accept_both) && dialog.can_pick_both() {
             self.resolve_pick(dialog.conflict, Pick::Both);
         } else if at(layout.middle_body) {
-            let row =
-                ((y - layout.middle_body.y + dialog.scroll) / self.fonts.line_height) as usize;
+            let lh = self.fonts.line_height;
+            let row = ((y - layout.middle_body.y + layout.scroll_top(dialog, lh)) / lh) as usize;
             if let Some(index) = dialog
                 .text()
                 .and_then(|text| text.rows.get(row))
@@ -1052,7 +1166,36 @@ impl App {
         }
     }
 
-    /// 处理冲突解决窗口打开期间的键盘导航：上下切换文件，左右或 F7/F8 切换冲突，Esc 关闭。
+    pub(in crate::app) fn drag_resolve_dialog(&mut self, x: f32, y: f32) {
+        let Drag::ResolveDialog { grab, from, rect } = self.pointer.drag else {
+            return;
+        };
+        if let Some(dialog) = self
+            .overlays
+            .resolve_dialog
+            .as_mut()
+            .filter(|dialog| !dialog.expanded)
+        {
+            dialog.frame = Some(grab.adjust(rect, self.layout.window, (x - from.0, y - from.1)));
+        }
+    }
+
+    fn end_resolve_drag(&mut self) {
+        if matches!(self.pointer.drag, Drag::ResolveDialog { .. }) {
+            self.end_pointer_drag();
+            self.update_cursor_icon();
+        }
+    }
+
+    fn toggle_resolve_size(&mut self) {
+        if let Some(dialog) = self.overlays.resolve_dialog.as_mut() {
+            dialog.expanded = !dialog.expanded;
+            self.end_resolve_drag();
+            self.request_redraw();
+        }
+    }
+
+    /// 处理冲突解决窗口的键盘操作，包括 F11 最大化或还原。
     pub(in crate::app) fn resolve_dialog_key(&mut self, key: &winit::keyboard::Key) {
         use winit::keyboard::{Key, NamedKey};
         let shortcut = self.command_held() && self.pointer.modifiers.shift_key();
@@ -1068,6 +1211,7 @@ impl App {
                     self.resolve_pick(dialog.conflict, pick);
                 }
             }
+            Key::Named(NamedKey::F11) => self.toggle_resolve_size(),
             Key::Named(NamedKey::Escape) => self.close_resolve_dialog(),
             Key::Named(NamedKey::Enter) => self.resolve_apply(),
             Key::Named(NamedKey::ArrowUp) => self.resolve_step_file(-1),
@@ -1107,8 +1251,9 @@ impl App {
             let max_x =
                 (width as f32 * self.metrics.cell + 96.0 - layout.bodies()[pane].w).max(0.0);
             dialog.scroll_x[pane] = (dialog.scroll_x[pane] - sx).clamp(0.0, max_x);
+            let lh = self.fonts.line_height;
             dialog.scroll =
-                (dialog.scroll - sy).clamp(0.0, layout.max_scroll(dialog, self.fonts.line_height));
+                (layout.scroll_top(dialog, lh) - sy).clamp(0.0, layout.max_scroll(dialog, lh));
         }
         self.request_redraw();
     }
@@ -1146,6 +1291,8 @@ mod tests {
             files: Vec::new(),
             selected: 0,
             conflict: 0,
+            expanded: false,
+            frame: None,
             scroll: 0.0,
             scroll_x: [0.0; 3],
             list_scroll: 0.0,
@@ -1153,6 +1300,7 @@ mod tests {
         for width in [320.0, 800.0, 1440.0] {
             let layout = ResolveLayout::compute(Rect::new(0.0, 0.0, width, 600.0), &dialog);
             assert!(layout.panel.w <= width);
+            assert!(layout.expand.right() <= layout.close.x);
             assert!(layout.left_body.right() <= layout.middle_body.x);
             assert!(layout.middle_body.right() <= layout.right_body.x);
             assert!(layout.edit.right() <= layout.cancel.x + 0.01);

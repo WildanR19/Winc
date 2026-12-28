@@ -23,14 +23,18 @@ pub(in crate::view) fn draw_resolve_dialog(app: &App, frame: &mut Frame<'_>) {
     let (mx, my) = app.mouse_position();
 
     // 半透明遮罩与不透明的居中卡片。
-    frame.rect(window, p.scrim);
-    draw_card(frame, p, panel, RADIUS_CARD, p.popup_bg);
+    if dialog.expanded {
+        frame.surface(panel, p.popup_bg);
+    } else {
+        frame.rect(window, p.scrim);
+        draw_card(frame, p, panel, RADIUS_CARD, p.popup_bg);
+    }
 
     // 标题栏：标题与关闭按钮。
     let title_row = Rect::new(
         panel.x + 16.0,
         panel.y + 8.0,
-        (panel.w - 56.0).max(0.0),
+        (layout.expand.x - panel.x - 24.0).max(0.0),
         28.0,
     );
     ui_text(
@@ -40,6 +44,16 @@ pub(in crate::view) fn draw_resolve_dialog(app: &App, frame: &mut Frame<'_>) {
         title_row,
         t!("git-resolve-title"),
         p.text,
+        panel,
+    );
+    let expand_hover = layout.expand.contains(mx, my);
+    draw_button(frame, p, layout.expand, panel, expand_hover, false);
+    icons::maximize(
+        frame,
+        center(layout.expand),
+        11.0,
+        dialog.expanded,
+        if expand_hover { p.text } else { p.text_dim },
         panel,
     );
     let close_hover = layout.close.contains(mx, my);
@@ -264,7 +278,8 @@ fn draw_compare(
     }
 
     let lh = app.fonts.line_height;
-    let first = (dialog.scroll / lh).floor() as usize;
+    let scroll = layout.scroll_top(dialog, lh);
+    let first = (scroll / lh).floor() as usize;
     let font = Font::mono(app.fonts.code);
     for (pane, body) in bodies.into_iter().enumerate() {
         let gutter_x = body.x + GUTTER_W + if pane == 2 { 24.0 } else { 0.0 };
@@ -276,7 +291,7 @@ fn draw_compare(
             body.h,
         );
         for (index, row) in text.rows.iter().enumerate().skip(first) {
-            let y = body.y + index as f32 * lh - dialog.scroll;
+            let y = body.y + index as f32 * lh - scroll;
             if y >= body.bottom() {
                 break;
             }

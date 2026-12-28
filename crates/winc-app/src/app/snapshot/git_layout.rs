@@ -61,6 +61,7 @@ fn resolve_dialog_previews_cancels_and_applies_to_git() {
     use crate::app::git::resolve::ResolveLayout;
     use std::process::Command;
     use winc_editor::git::merge::Pick;
+    use winit::event::MouseButton;
     use winit::keyboard::{Key, NamedKey};
 
     if Command::new("git").arg("--version").output().is_err() {
@@ -149,6 +150,52 @@ fn resolve_dialog_previews_cancels_and_applies_to_git() {
     };
 
     choose_theirs(&mut app);
+    let window = app.layout.window;
+    let layout =
+        |app: &App| ResolveLayout::compute(window, app.overlays.resolve_dialog.as_ref().unwrap());
+    let drag = |app: &mut App, (x, y), (dx, dy)| {
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(x + dx, y + dy);
+        app.on_mouse_up(MouseButton::Left);
+    };
+    let original_panel = layout(&app).panel;
+    drag(
+        &mut app,
+        (original_panel.x + 65.0, original_panel.y + 20.0),
+        (12.0, 10.0),
+    );
+    let moved = layout(&app).panel;
+    assert_eq!(
+        moved,
+        Rect::new(
+            original_panel.x + 12.0,
+            original_panel.y + 10.0,
+            original_panel.w,
+            original_panel.h
+        )
+    );
+    drag(
+        &mut app,
+        (moved.right() - 2.0, moved.bottom() - 2.0),
+        (-60.0, -45.0),
+    );
+    let layout = layout(&app);
+    assert_eq!(
+        layout.panel,
+        Rect::new(moved.x, moved.y, moved.w - 60.0, moved.h - 45.0)
+    );
+    app.press_resolve_dialog(layout.expand.x + 1.0, layout.expand.y + 1.0);
+    paint(&mut app);
+    let dialog = app.overlays.resolve_dialog.as_ref().unwrap();
+    assert!(dialog.expanded && dialog.can_apply());
+    let expanded = ResolveLayout::compute(window, dialog);
+    assert!(expanded.panel.w == window.w && expanded.panel.h == window.h);
+    assert!(expanded.middle_body.w >= layout.middle_body.w);
+    app.resolve_dialog_key(&Key::Named(NamedKey::F11));
+    let dialog = app.overlays.resolve_dialog.as_ref().unwrap();
+    assert!(!dialog.expanded && dialog.can_apply());
+    assert_eq!(ResolveLayout::compute(window, dialog).panel, layout.panel);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     assert!(unmerged());
     app.resolve_dialog_key(&Key::Named(NamedKey::Escape));
